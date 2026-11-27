@@ -25,7 +25,7 @@ server.use(async (c, next) => {
     entry = { count: 0, resetAt: now + WINDOW_MS }
     hits.set(ip, entry)
   }
-  if (++entry.count > MAX_REQUESTS) return c.json({ error: 'too_many_requests' }, 429)
+  if (++entry.count > MAX_REQUESTS) return c.json({ error: 'too_many_requests' }, 429, { 'Access-Control-Allow-Origin': '*', 'Retry-After': '60' })
   await next()
 })
 

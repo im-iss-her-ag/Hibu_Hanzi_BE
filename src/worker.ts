@@ -24,7 +24,14 @@ export default {
     if (env.RATE_LIMITER && !path.startsWith('/admin')) {
       const ip = request.headers.get('cf-connecting-ip') ?? 'unknown'
       const { success } = await env.RATE_LIMITER.limit({ key: ip })
-      if (!success) return Response.json({ error: 'too_many_requests' }, { status: 429 })
+      // This runs before Hono's cors() middleware, so add the header here; without it the browser
+      // reports a CORS failure instead of the 429 and the app silently falls back to local data.
+      if (!success) {
+        return Response.json(
+          { error: 'too_many_requests' },
+          { status: 429, headers: { 'Access-Control-Allow-Origin': '*', 'Retry-After': '60' } },
+        )
+      }
     }
     return withRequestConnection(
       env.HYPERDRIVE.connectionString,
