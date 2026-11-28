@@ -140,3 +140,48 @@ export CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE="$(grep ^DATABAS
 echo "ADMIN_TOKEN=$(grep ^ADMIN_TOKEN .env | cut -d= -f2)" > .dev.vars
 npm run dev:worker          # http://localhost:8787
 ```
+
+---
+
+## 🔄 Đồng bộ giữa các thiết bị ("mã đồng bộ")
+
+Không cần tài khoản: FE sinh một **mã bí mật** (128 bit) trên máy người dùng, mã hoá dữ liệu học bằng AES-GCM
+ngay trong trình duyệt, rồi chỉ gửi lên một chuỗi đã mã hoá. Khoá tra cứu trên máy chủ là SHA-256 của mã, nên
+máy chủ không đọc được dữ liệu và không biết mã. Code: `src/sync.ts`, `src/limits.ts`; FE: `src/learn/sync*.ts`.
+
+### API (`/sync/:id`, `:id` = 64 ký tự hex thường)
+
+| Method | Mô tả | Kết quả |
+|---|---|---|
+| `GET /sync/:id` | Lấy bản hiện tại | `200 {version, data, updatedAt}` hoặc `404` |
+| `PUT /sync/:id` | Body `{base, data}`. `base=0` tạo mới; `base>0` ghi đè nếu `version == base` | `200 {version, updatedAt}`; `409 {version, data, updatedAt}` khi bị người khác ghi trước; `404` nếu `base>0` mà bản ghi đã bị xoá; `400` / `413` khi sai định dạng / quá lớn (1,5 MB) |
+| `DELETE /sync/:id` | Tắt đồng bộ + xoá dữ liệu trên máy chủ | `204` (idempotent) |
+
+Mọi phản hồi `/sync` có `Cache-Control: no-store`.
+
+### Phát hành (làm theo thứ tự: BE trước, FE sau)
+
+1. **Chạy migration trên Supabase** (SQL Editor, dán nội dung `BE/db/19-sync.sql` rồi Run). File chạy lại nhiều lần
+   được (`IF NOT EXISTS`). Docker dev (`npm run db:reset`) tự chạy file này khi tạo DB mới.
+2. **Rate limit (tuỳ chọn nhưng nên có)**: `wrangler.toml` đã khai báo thêm hai binding `SYNC_RATE_LIMITER`
+   (30 request/phút/IP cho `/sync`) và `SYNC_CREATE_LIMITER` (5 lần tạo mã mới/phút/IP; Cloudflare chỉ hỗ trợ chu kỳ
+   10 hoặc 60 giây). Thiếu binding thì code bỏ qua giới hạn đó (riêng `/sync` quay về `RATE_LIMITER` chung 120/phút).
+   `namespace_id` 1002 và 1003 phải chưa dùng trong tài khoản Cloudflare.
+3. `npm run deploy` (Worker). Cron hằng ngày 03:00 UTC ngoài ping Supabase còn xoá các bản đồng bộ không cập nhật
+   quá 400 ngày.
+4. Sau đó mới build/deploy FE (Cloudflare Pages). FE cũ chưa gọi `/sync` nên không bị ảnh hưởng; ngược lại FE mới
+   gặp BE cũ (chưa có bảng) sẽ báo "Máy chủ đang gặp sự cố" và vẫn dùng bình thường.
+5. Trên Supabase nên giữ RLS bật cho `sync_blobs` (migration đã bật) để khoá API công khai (anon key) khỏi bảng này;
+   Worker nối bằng role `postgres` nên không bị ảnh hưởng.
+
+### Test
+
+```bash
+npm run typecheck
+npm test                                   # unit test, bỏ qua test cần DB
+docker run -d --name hibu-test-pg -e POSTGRES_USER=hibu -e POSTGRES_PASSWORD=hibu -e POSTGRES_DB=hibu -p 127.0.0.1:5435:5432 postgres:17
+TEST_DATABASE_URL=postgresql://hibu:hibu@127.0.0.1:5435/hibu npm test
+```
+
+Test tích hợp chỉ chạy khi có `TEST_DATABASE_URL` và **từ chối chạy nếu host không phải localhost/127.0.0.1**
+(test tạo/xoá dòng và chạy `db/19-sync.sql`). Không bao giờ trỏ nó vào Supabase thật.

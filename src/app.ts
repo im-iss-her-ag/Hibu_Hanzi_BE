@@ -2,16 +2,18 @@ import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { admin, type AdminBindings } from './admin'
 import { describePart, readingInWord, splitWord, type CharacterDetail, type WordDetail } from './core'
+import { sync, type SyncBindings } from './sync'
 import { getBundle, getCharacters, getComponents, getPartCharacters, getVersion, getWord } from './queries'
 
 // The API itself, shared by both entry points: src/index.ts (Node, local) and
 // src/worker.ts (Cloudflare Workers, production). Neither runtime detail leaks in here.
 
-export const app = new Hono<{ Bindings: AdminBindings }>()
+export const app = new Hono<{ Bindings: AdminBindings & SyncBindings }>()
 
 app.use(cors())
 
 app.route('/admin', admin)
+app.route('/sync', sync)
 
 app.get('/version', async (c) => c.json({ version: await getVersion() }))
 
@@ -60,6 +62,9 @@ app.get('/words/:word', async (c) => {
 })
 
 app.onError((err, c) => {
-  console.error(err)
+  // pg errors carry the failing row in `detail`; for /sync that is an id + ciphertext, which must not
+  // land in logs. Log only name/message/stack there.
+  if (c.req.path.startsWith('/sync') && err instanceof Error) console.error(`${err.name}: ${err.message}\n${err.stack ?? ''}`)
+  else console.error(err)
   return c.json({ error: 'internal_error' }, 500)
 })

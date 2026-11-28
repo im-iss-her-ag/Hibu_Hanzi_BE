@@ -9,6 +9,7 @@
     "db:up": "docker compose up -d",
     "db:reset": "docker compose down -v && docker compose up -d",
     "typecheck": "tsc --noEmit",
+    "test": "tsx --test src/*.test.ts",
     "dev:worker": "wrangler dev",
     "deploy": "wrangler deploy"
   },
