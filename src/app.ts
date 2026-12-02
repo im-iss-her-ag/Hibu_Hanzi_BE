@@ -3,7 +3,7 @@ import { cors } from 'hono/cors'
 import { admin, type AdminBindings } from './admin'
 import { describePart, readingInWord, splitWord, type CharacterDetail, type WordDetail } from './core'
 import { sync, type SyncBindings } from './sync'
-import { getBundle, getCharacters, getComponents, getPartCharacters, getVersion, getWord } from './queries'
+import { getBundle, getCharacters, getComponents, getExamples, getPartCharacters, getVersion, getWord } from './queries'
 
 // The API itself, shared by both entry points: src/index.ts (Node, local) and
 // src/worker.ts (Cloudflare Workers, production). Neither runtime detail leaks in here.
@@ -42,6 +42,11 @@ app.get('/characters/:hanzi', async (c) => {
   return c.json(detail)
 })
 
+// Content changes only when someone runs data-tools/apply-examples.mts.
+const CACHE_CONTENT = 'public, max-age=3600'
+const MAX_EXAMPLE_WORDS = 20
+const HAN_WORD = /^\p{Script=Han}+$/u
+
 app.get('/words/:word', async (c) => {
   const text = c.req.param('word')
   const hanzi = splitWord(text)
@@ -50,15 +55,34 @@ app.get('/words/:word', async (c) => {
   const word = await getWord(text)
   if (!word) return c.json({ error: 'not_found' }, 404)
 
-  const chars = await getCharacters([...new Set(hanzi)])
+  const [chars, [extra]] = await Promise.all([getCharacters([...new Set(hanzi)]), getExamples([text])])
   const detail: WordDetail = {
     word,
     characters: hanzi.map((h, i) => {
       const character = chars.find((ch) => ch.hanzi === h) ?? null
       return { hanzi: h, character, reading: character ? readingInWord(character, word, i) : null }
     }),
+    usage: extra?.usage ?? null,
+    examples: extra?.examples ?? [],
   }
+  c.header('Cache-Control', CACHE_CONTENT)
   return c.json(detail)
+})
+
+// ?w=这里,这儿 → one entry per requested word, in request order. Unknown or unreviewed words come
+// back empty (usage null, no examples) so the client can cache that too.
+app.get('/examples', async (c) => {
+  const words = [...new Set((c.req.query('w') ?? '').split(/[,，]/).map((w) => w.trim()).filter(Boolean))]
+  const valid = (w: string) => {
+    const hanzi = splitWord(w)
+    return hanzi.length >= 1 && hanzi.length <= 12 && hanzi.join('') === w && HAN_WORD.test(w)
+  }
+  if (!words.length || !words.every(valid)) return c.json({ error: 'invalid_words' }, 400)
+  if (words.length > MAX_EXAMPLE_WORDS) return c.json({ error: 'too_many_words' }, 400)
+
+  const found = new Map((await getExamples(words)).map((e) => [e.word, e]))
+  c.header('Cache-Control', CACHE_CONTENT)
+  return c.json({ items: words.map((word) => found.get(word) ?? { word, usage: null, examples: [] }) })
 })
 
 app.onError((err, c) => {

@@ -1,4 +1,4 @@
-import type { Bundle, BundleCharacter, Character, Component, Word } from './core'
+import type { Bundle, BundleCharacter, Character, Component, Word, WordExamples } from './core'
 import { db } from './db'
 
 // Rows are shaped into the camelCase core types in SQL, so the API returns them as-is.
@@ -78,6 +78,19 @@ export async function getComponents(forms: readonly string[]): Promise<Component
 export async function getWord(word: string): Promise<Word | null> {
   const { rows } = await db().query(`SELECT ${WORD_JSON} AS data FROM words w WHERE w.word = $1 AND w.${VISIBLE}`, [word])
   return rows[0]?.data ?? null
+}
+
+// Usage note + examples of visible words (db/20-word-examples.sql). Kept out of WORD_JSON so
+// /bundle stays small. Words that are missing or not visible are simply absent.
+export async function getExamples(words: readonly string[]): Promise<WordExamples[]> {
+  const { rows } = await db().query(
+    `SELECT json_build_object('word', w.word, 'usage', w.usage_vi, 'examples',
+       (SELECT coalesce(json_agg(json_build_object('zh', e.zh, 'pinyin', e.pinyin, 'vi', e.vi) ORDER BY e.ord), '[]')
+        FROM word_examples e WHERE e.word_id = w.id)) AS data
+     FROM words w WHERE w.word = ANY($1) AND w.${VISIBLE}`,
+    [words],
+  )
+  return rows.map((r) => r.data)
 }
 
 // The basic bundle is HSK1–6 in either standard (DESIGN.md §6).

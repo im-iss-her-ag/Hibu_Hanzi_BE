@@ -90,9 +90,24 @@ export interface WordCharacter {
   reading: CharacterReading | null
 }
 
+export interface WordExample {
+  zh: string
+  pinyin: string
+  vi: string
+}
+
+// Usage note + example sentences, served lazily by /examples (not in the bundle).
+export interface WordExamples {
+  word: string
+  usage: string | null
+  examples: WordExample[]
+}
+
 export interface WordDetail {
   word: Word
   characters: WordCharacter[]
+  usage: string | null
+  examples: WordExample[]
 }
 
 // Basic bundle: characters carry readings, levels, radical and part forms (for the radical filter);
